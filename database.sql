@@ -22,6 +22,8 @@ CREATE TABLE users (
     telephone     VARCHAR(25),
     adresse       VARCHAR(255),
     password_hash VARCHAR(255) NOT NULL COMMENT 'bcrypt via PHP uniquement',
+    temp_password VARCHAR(255) DEFAULT NULL COMMENT 'Mot de passe temporaire en clair pour affichage admin',
+    temp_password_created_at DATETIME DEFAULT NULL COMMENT 'Date de création du mot de passe temporaire',
     role          ENUM('admin','membre') NOT NULL DEFAULT 'membre',
     statut        ENUM('actif','inactif','suspendu') NOT NULL DEFAULT 'actif',
     parrain_id    INT UNSIGNED DEFAULT NULL,

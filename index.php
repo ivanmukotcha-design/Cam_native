@@ -1,6 +1,9 @@
 <?php
 require_once __DIR__ . '/config/config.php';
 
+// Générer le token CSRF dès le début
+$csrf_token = csrf_token();
+
 // Si déjà connecté, rediriger
 if (is_logged_in()) {
     $u = current_user();
@@ -11,38 +14,42 @@ if (is_logged_in()) {
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    csrf_verify();
+    if (!csrf_verify(false)) {
+        $error = 'Erreur de sécurité (CSRF). Rechargez la page et réessayez.';
+    } else {
+        $login    = trim($_POST['login'] ?? '');
+        $password = $_POST['password'] ?? '';
 
-    $login    = trim($_POST['login'] ?? '');
-    $password = $_POST['password'] ?? '';
+        if ($login && $password) {
+            // Connexion par email OU par username
+            $field = filter_var($login, FILTER_VALIDATE_EMAIL) ? 'email' : 'username';
+            $stmt  = db()->prepare("SELECT * FROM users WHERE {$field} = ? AND deleted_at IS NULL LIMIT 1");
+            $stmt->execute([$login]);
+            $user = $stmt->fetch();
 
-    if ($login && $password) {
-        // Connexion par email OU par username
-        $field = filter_var($login, FILTER_VALIDATE_EMAIL) ? 'email' : 'username';
-        $stmt  = db()->prepare("SELECT * FROM users WHERE {$field} = ? AND deleted_at IS NULL LIMIT 1");
-        $stmt->execute([$login]);
-        $user = $stmt->fetch();
+            if ($user && password_verify($password, $user['password_hash'])) {
+                if ($user['statut'] === 'suspendu') {
+                    $error = 'Votre compte est suspendu. Contactez l\'administrateur.';
+                } else {
+                    $_SESSION['user_id']   = $user['id'];
+                    $_SESSION['user_role'] = $user['role'];
+                    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
 
-        if ($user && password_verify($password, $user['password_hash'])) {
-            if ($user['statut'] === 'suspendu') {
-                $error = 'Votre compte est suspendu. Contactez l\'administrateur.';
+                    log_action('connexion', 'users', $user['id']);
+
+                    if ($user['role'] === 'admin') redirect(APP_URL . '/pages/admin/dashboard.php');
+                    else redirect(APP_URL . '/pages/membre/dashboard.php');
+                }
             } else {
-                $_SESSION['user_id']   = $user['id'];
-                $_SESSION['user_role'] = $user['role'];
-                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-
-                log_action('connexion', 'users', $user['id']);
-
-                if ($user['role'] === 'admin') redirect(APP_URL . '/pages/admin/dashboard.php');
-                else redirect(APP_URL . '/pages/membre/dashboard.php');
+                $error = 'Identifiant ou mot de passe incorrect.';
             }
         } else {
-            $error = 'Identifiant ou mot de passe incorrect.';
+            $error = 'Veuillez remplir tous les champs.';
         }
-    } else {
-        $error = 'Veuillez remplir tous les champs.';
     }
 }
+
+//QUuEMS-3ToNm
 ?>
 <!DOCTYPE html>
 <html lang="fr">

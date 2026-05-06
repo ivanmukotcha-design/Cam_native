@@ -152,12 +152,16 @@ function csrf_token(): string {
 }
 
 /** Vérifier le token CSRF */
-function csrf_verify(): void {
+function csrf_verify($die_on_error = true): bool {
     $token = $_POST['csrf_token'] ?? '';
-    if (!hash_equals($_SESSION['csrf_token'] ?? '', $token)) {
+    $valid = hash_equals($_SESSION['csrf_token'] ?? '', $token);
+    
+    if (!$valid && $die_on_error) {
         http_response_code(403);
-        die('<h2>Erreur CSRF — Requête invalide</h2>');
+        die('<h2>Erreur CSRF — Requête invalide</h2><p>Rechargez la page et réessayez.</p>');
     }
+    
+    return $valid;
 }
 
 /** Champ CSRF caché */
@@ -176,11 +180,10 @@ function is_logged_in(): bool {
 function current_user(): ?array {
     if (!is_logged_in()) return null;
     static $user = null;
-    if ($user === null) {
-        $stmt = db()->prepare("SELECT * FROM users WHERE id = ? AND deleted_at IS NULL");
-        $stmt->execute([$_SESSION['user_id']]);
-        $user = $stmt->fetch() ?: null;
-    }
+    // Toujours récupérer les données fraîches de la base
+    $stmt = db()->prepare("SELECT * FROM users WHERE id = ? AND deleted_at IS NULL");
+    $stmt->execute([$_SESSION['user_id']]);
+    $user = $stmt->fetch() ?: null;
     return $user;
 }
 

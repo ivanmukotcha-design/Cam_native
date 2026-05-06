@@ -12,14 +12,27 @@ $membre->execute([$id]);
 $m = $membre->fetch();
 if (!$m) { flash('error', 'Membre introuvable.'); redirect(APP_URL . '/pages/admin/membres.php'); }
 
+// Traitement suppression membre
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_membre') {
+    csrf_verify();
+    $username = $m['username'];
+    $pdo->prepare("UPDATE users SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")->execute([$id]);
+    log_action('delete_member', 'users', $id, json_encode(['username' => $username]));
+    flash('success', "Membre « {$m['prenom']} {$m['nom']} » supprimé.");
+    redirect(APP_URL . '/pages/admin/membres.php');
+}
+
 // Traitement réinitialisation mot de passe
 $new_password = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'reset_password') {
     csrf_verify();
     $new_password = generate_random_password(12);
     $hash = password_hash($new_password, PASSWORD_BCRYPT, ['cost' => BCRYPT_COST]);
-    $pdo->prepare("UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")->execute([$hash, $id]);
+    $pdo->prepare("UPDATE users SET password_hash = ?, temp_password = ?, temp_password_created_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")->execute([$hash, $new_password, $id]);
     log_action('reset_password', 'users', $id, json_encode(['username' => $m['username']]));
+    // Recharger les données du membre
+    $membre->execute([$id]);
+    $m = $membre->fetch();
 }
 
 // Parrain
@@ -72,6 +85,14 @@ layout_admin_header('Fiche membre', $m['prenom'] . ' ' . $m['nom']);
                 onclick="return confirm('Confirmer le changement de statut ?')">
             <i class="fas fa-<?= $m['statut'] === 'actif' ? 'ban' : 'check' ?>"></i>
             <?= $m['statut'] === 'actif' ? 'Suspendre' : 'Réactiver' ?>
+        </button>
+    </form>
+    <form method="POST" action="">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="delete_membre">
+        <button type="submit" class="btn btn-sm btn-outline-danger"
+                onclick="return confirm('⚠️ Êtes-vous certain de vouloir supprimer ce membre ? Cette action est irréversible.')">
+            <i class="fas fa-trash"></i> Supprimer
         </button>
     </form>
 </div>
@@ -135,31 +156,43 @@ layout_admin_header('Fiche membre', $m['prenom'] . ' ' . $m['nom']);
             <div class="card-header bg-white fw-semibold"><i class="fas fa-lock text-primary"></i> Accès au compte</div>
             <div class="card-body">
                 <div class="alert alert-info py-2 mb-3" style="font-size:12px">
-                    <i class="fas fa-info-circle"></i> Réinitialiser le mot de passe du membre
+                    <i class="fas fa-info-circle"></i> Gérer le mot de passe du membre
                 </div>
                 
-                <?php if ($new_password): ?>
+                <!-- Affichage du mot de passe temporaire (nouveau ou existant) -->
+                <?php if ($new_password || (isset($m['temp_password']) && $m['temp_password'])): ?>
+                    <?php 
+                        $display_password = $new_password ?? ($m['temp_password'] ?? '');
+                        $created_at = $new_password ? date('Y-m-d H:i') : ($m['temp_password_created_at'] ?? null);
+                    ?>
                     <div class="alert alert-success alert-dismissible fade show mb-3">
-                        <i class="fas fa-check-circle"></i> Mot de passe réinitialisé !
+                        <i class="fas fa-check-circle"></i> Mot de passe disponible
                         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                     </div>
-                    <div class="bg-light border rounded p-3 mb-2">
-                        <div style="font-size:11px;color:#6b7280;font-weight:600;margin-bottom:6px">NOUVEAU MOT DE PASSE</div>
-                        <div class="input-group">
-                            <input type="text" class="form-control font-monospace" value="<?= htmlspecialchars($new_password) ?>" readonly style="background:#f8f9fa;letter-spacing:2px;font-weight:600">
-                            <button type="button" class="btn btn-outline-secondary" onclick="copyToClipboard(this)">
+                    <div class="bg-light border rounded p-3 mb-3">
+                        <div style="font-size:11px;color:#6b7280;font-weight:600;margin-bottom:6px">MOT DE PASSE TEMPORAIRE</div>
+                        <div class="input-group mb-2">
+                            <input type="password" id="tempPasswordField" class="form-control font-monospace" value="<?= htmlspecialchars($display_password) ?>" readonly style="background:#f8f9fa;letter-spacing:2px;font-weight:600">
+                            <button type="button" class="btn btn-outline-secondary" id="togglePasswordBtn" onclick="togglePassword()" title="Afficher/masquer">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                            <button type="button" class="btn btn-outline-secondary" onclick="copyToClipboard(this)" title="Copier">
                                 <i class="fas fa-copy"></i> Copier
                             </button>
                         </div>
-                        <div class="form-text mt-2"><i class="fas fa-warning"></i> Montrez ce mot de passe au membre, il ne peut être vu qu'une seule fois.</div>
+                        <div class="form-text"><small><i class="fas fa-info-circle"></i> Créé le <?= date('d/m/Y à H:i', strtotime($created_at ?? 'now')) ?></small></div>
+                    </div>
+                <?php else: ?>
+                    <div class="alert alert-secondary py-2 mb-3" style="font-size:12px">
+                        <i class="fas fa-info-circle"></i> Aucun mot de passe temporaire actuellement. Cliquez sur le bouton ci-dessous pour en générer un.
                     </div>
                 <?php endif; ?>
                 
                 <form method="POST" action="">
                     <?= csrf_field() ?>
                     <input type="hidden" name="action" value="reset_password">
-                    <button type="submit" class="btn btn-primary btn-sm w-100" onclick="return confirm('Générer un nouveau mot de passe pour ce membre ?')">
-                        <i class="fas fa-sync-alt"></i> Réinitialiser le mot de passe
+                    <button type="submit" class="btn btn-primary btn-sm w-100" onclick="return confirm('Générer un nouveau mot de passe pour ce membre ?\n\nLe mot de passe actuel sera remplacé.')">
+                        <i class="fas fa-sync-alt"></i> <?= ($m['temp_password'] ? 'Générer un nouveau' : 'Générer un') ?> mot de passe
                     </button>
                 </form>
             </div>
@@ -298,5 +331,36 @@ layout_admin_header('Fiche membre', $m['prenom'] . ' ' . $m['nom']);
         <?php endif; ?>
     </div>
 </div>
+
+<script>
+// Fonction pour afficher/masquer le mot de passe temporaire
+function togglePassword() {
+    const field = document.getElementById('tempPasswordField');
+    const btn = document.getElementById('togglePasswordBtn');
+    if (field.type === 'password') {
+        field.type = 'text';
+        btn.innerHTML = '<i class="fas fa-eye-slash"></i>';
+    } else {
+        field.type = 'password';
+        btn.innerHTML = '<i class="fas fa-eye"></i>';
+    }
+}
+
+// Fonction pour copier dans le presse-papiers
+function copyToClipboard(btn) {
+    const field = document.getElementById('tempPasswordField');
+    const original_type = field.type;
+    field.type = 'text';
+    field.select();
+    document.execCommand('copy');
+    field.type = original_type;
+    
+    const original_html = btn.innerHTML;
+    btn.innerHTML = '<i class="fas fa-check"></i> Copié !';
+    setTimeout(function() {
+        btn.innerHTML = original_html;
+    }, 2000);
+}
+</script>
 
 <?php layout_admin_footer(); ?>

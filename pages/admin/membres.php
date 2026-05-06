@@ -37,7 +37,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'nouveau') {
         'type_parrainage' => $_POST['type_parrainage'] ?? 'avec_gain',
     ];
 
-    // Si le mot de passe est vide, en générer un automatiquement
+    // 🔐 IMPORTANT : Si le mot de passe est vide, en générer un automatiquement
+    // Cela peut arriver si la génération AJAX a échoué
     if (empty($data['password'])) {
         $data['password'] = generate_random_password(12);
     }
@@ -51,16 +52,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'nouveau') {
     if (strlen($data['password']) < 8) $errors[] = 'Le mot de passe doit contenir au moins 8 caractères.';
 
     if (empty($errors)) {
-        $password_display = $data['password']; // Garder le mot de passe en clair pour l'afficher
+        $password_display = $data['password']; // ← Le mot de passe réellement sauvegardé
         $result = enregistrer_membre($data);
         if ($result['success']) {
-            $message = "Membre « {$data['prenom']} {$data['nom']} » créé avec succès. Username: {$result['username']} | Mot de passe: {$password_display}";
+            // ✅ Afficher le mot de passe qui a été sauvegardé en base de données
+            $message = "Membre « {$data['prenom']} {$data['nom']} » créé avec succès.\n";
+            $message .= "Username : <strong>@{$result['username']}</strong>\n";
+            $message .= "Mot de passe : <code style='font-family:monospace'>{$password_display}</code>";
             flash('success', $message);
             redirect(APP_URL . '/pages/admin/membre_detail.php?id=' . $result['membre_id']);
         } else {
             $errors[] = $result['message'];
         }
     }
+}
+
+// ── Traitement suppression membre ─────────────────────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'delete_membre') {
+    csrf_verify();
+    $delete_id = (int)($_POST['id'] ?? 0);
+    if ($delete_id > 0) {
+        $stmt = $pdo->prepare("SELECT username, prenom, nom FROM users WHERE id = ? AND deleted_at IS NULL");
+        $stmt->execute([$delete_id]);
+        $deleted = $stmt->fetch();
+        if ($deleted) {
+            $pdo->prepare("UPDATE users SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")->execute([$delete_id]);
+            log_action('delete_member', 'users', $delete_id, json_encode(['username' => $deleted['username']]));
+            flash('success', "Membre « {$deleted['prenom']} {$deleted['nom']} » supprimé.");
+        }
+    }
+    redirect(APP_URL . '/pages/admin/membres.php');
 }
 
 // ── Données pour la liste ─────────────────────────────────────────
@@ -220,11 +241,11 @@ layout_admin_header('Membres', $action === 'nouveau' ? 'Nouveau membre' : 'Gesti
             <h6 class="text-primary fw-semibold"><i class="fas fa-lock"></i> Accès au compte</h6>
             <div class="alert alert-info" role="alert">
                 <i class="fas fa-info-circle"></i> <strong>Mot de passe généré automatiquement.</strong><br>
-                Copiez le mot de passe ci-dessous et communiquez-le au nouveau membre.
+                Le mot de passe est affiché ci-dessous. Vous pouvez le copier ou générer un nouveau.
             </div>
             
             <div class="input-group mb-2">
-                <input type="text" class="form-control font-monospace" id="generated-password" readonly style="background-color:#f8f9fa; letter-spacing:2px; font-weight:600; font-size:14px;">
+                <input type="text" name="password" class="form-control font-monospace" id="generated-password" style="letter-spacing:2px; font-weight:600; font-size:14px;" readonly>
                 <button type="button" class="btn btn-outline-secondary" onclick="copyToClipboard()">
                     <i class="fas fa-copy"></i> Copier
                 </button>
@@ -233,9 +254,6 @@ layout_admin_header('Membres', $action === 'nouveau' ? 'Nouveau membre' : 'Gesti
                 </button>
             </div>
             <div class="form-text"><i class="fas fa-info-circle"></i> Le mot de passe est généré automatiquement (12 caractères, sécurisé).</div>
-            
-            <!-- Champ caché pour le mot de passe -->
-            <input type="hidden" name="password" id="password-field">
         </div>
 
         <div class="d-flex gap-2">
@@ -255,13 +273,20 @@ layout_admin_header('Membres', $action === 'nouveau' ? 'Nouveau membre' : 'Gesti
  */
 async function generatePassword() {
     try {
+        const fd = new FormData();
+        fd.append('csrf_token', csrfToken);
         const response = await fetch('<?= APP_URL ?>/pages/admin/membres.php?action=generate_password', {
             method: 'POST',
-            headers: {
-                'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content
-            }
+            body: fd
         });
+        
+        if (!response.ok) {
+            console.error('Erreur HTTP:', response.status, response.statusText);
+            return '';
+        }
+        
         const data = await response.json();
+        console.log('Password généré:', data.password ? '✅ OK' : '❌ FAIL');
         return data.password || '';
     } catch (e) {
         console.error('Erreur génération mot de passe:', e);
@@ -273,7 +298,6 @@ async function regeneratePassword() {
     const pwd = await generatePassword();
     if (pwd) {
         document.getElementById('generated-password').value = pwd;
-        document.getElementById('password-field').value = pwd;
     }
 }
 
@@ -291,16 +315,16 @@ function copyToClipboard() {
     }
 }
 
+const previewUrl  = '<?= APP_URL ?>/pages/admin/membres.php?action=preview_username';
+const csrfToken   = document.querySelector('meta[name="csrf-token"]').content;
+let debounce;
+
 // Générer le mot de passe au chargement du formulaire
 document.addEventListener('DOMContentLoaded', async function() {
     if (document.getElementById('generated-password')) {
         await regeneratePassword();
     }
 });
-
-const previewUrl  = '<?= APP_URL ?>/pages/admin/membres.php?action=preview_username';
-const csrfToken   = document.querySelector('meta[name="csrf-token"]').content;
-let debounce;
 
 document.getElementById('f-nom').addEventListener('input', triggerPreview);
 document.getElementById('f-postnom').addEventListener('input', triggerPreview);
@@ -430,13 +454,22 @@ if (document.getElementById('parrain-sel').value) toggleType();
                 <td>
                     <div class="d-flex gap-1">
                         <a href="<?= APP_URL ?>/pages/admin/membre_detail.php?id=<?= $m['id'] ?>" class="btn btn-sm btn-outline-primary"><i class="fas fa-eye"></i></a>
-                        <form method="POST" action="<?= APP_URL ?>/pages/admin/membre_action.php">
+                        <form method="POST" action="<?= APP_URL ?>/pages/admin/membres.php">
                             <?= csrf_field() ?>
                             <input type="hidden" name="id" value="<?= $m['id'] ?>">
                             <input type="hidden" name="action" value="toggle_statut">
                             <button class="btn btn-sm btn-outline-<?= $m['statut']==='actif'?'danger':'success' ?>"
                                     onclick="return confirm('Changer le statut ?')">
                                 <i class="fas fa-<?= $m['statut']==='actif'?'ban':'check' ?>"></i>
+                            </button>
+                        </form>
+                        <form method="POST" action="<?= APP_URL ?>/pages/admin/membres.php">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="id" value="<?= $m['id'] ?>">
+                            <input type="hidden" name="action" value="delete_membre">
+                            <button class="btn btn-sm btn-outline-danger"
+                                    onclick="return confirm('⚠️ Supprimer ce membre ? Cette action est irréversible.')">
+                                <i class="fas fa-trash"></i>
                             </button>
                         </form>
                     </div>
