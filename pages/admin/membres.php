@@ -32,14 +32,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'nouveau') {
         'email'           => trim($_POST['email'] ?? ''),
         'telephone'       => trim($_POST['telephone'] ?? ''),
         'adresse'         => trim($_POST['adresse'] ?? ''),
-        'password'        => $_POST['password'] ?? '',
+        'password'        => trim($_POST['password'] ?? ''),  // FIX: trim() en plus pour sécurité
         'parrain_id'      => !empty($_POST['parrain_id']) ? (int)$_POST['parrain_id'] : null,
         'type_parrainage' => $_POST['type_parrainage'] ?? 'avec_gain',
     ];
 
-    // 🔐 IMPORTANT : Si le mot de passe est vide, en générer un automatiquement
-    // Cela peut arriver si la génération AJAX a échoué
+    // 🔐 SÉCURITÉ: Le mot de passe est généré côté serveur au chargement du formulaire
+    // Le trim() ci-dessus garantit qu'aucun espace n'interfère
+    // Si vide (fallback de sécurité), en générer un nouveau
     if (empty($data['password'])) {
+        error_log("⚠️ Mot de passe vide reçu pour création membre. Génération d'un nouveau.");
         $data['password'] = generate_random_password(12);
     }
 
@@ -49,7 +51,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'nouveau') {
     if (!$data['post_nom']) $errors[] = 'Le post-nom est obligatoire.';
     if (!$data['prenom'])   $errors[] = 'Le prénom est obligatoire.';
     if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) $errors[] = 'Email invalide.';
-    if (strlen($data['password']) < 8) $errors[] = 'Le mot de passe doit contenir au moins 8 caractères.';
+    if (strlen($data['password']) < 8) {
+        $errors[] = 'Le mot de passe doit contenir au moins 8 caractères. (Reçu: ' . strlen($data['password']) . ')';
+    }
 
     if (empty($errors)) {
         $password_display = $data['password']; // ← Le mot de passe réellement sauvegardé
@@ -83,6 +87,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
     }
     redirect(APP_URL . '/pages/admin/membres.php');
 }
+
+// ── Génération du mot de passe INITIAL (côté serveur) ─────────────
+// FIX: Générer le mot de passe côté serveur au lieu du JavaScript
+// pour éviter les problèmes de synchronisation AJAX
+$initial_password = generate_random_password(12);
 
 // ── Données pour la liste ─────────────────────────────────────────
 $search  = trim($_GET['search'] ?? '');
@@ -245,7 +254,7 @@ layout_admin_header('Membres', $action === 'nouveau' ? 'Nouveau membre' : 'Gesti
             </div>
             
             <div class="input-group mb-2">
-                <input type="text" name="password" class="form-control font-monospace" id="generated-password" style="letter-spacing:2px; font-weight:600; font-size:14px;" readonly>
+                <input type="text" name="password" class="form-control font-monospace" id="generated-password" style="letter-spacing:2px; font-weight:600; font-size:14px;" value="<?= htmlspecialchars($initial_password) ?>" readonly>
                 <button type="button" class="btn btn-outline-secondary" onclick="copyToClipboard()">
                     <i class="fas fa-copy"></i> Copier
                 </button>
@@ -319,12 +328,10 @@ const previewUrl  = '<?= APP_URL ?>/pages/admin/membres.php?action=preview_usern
 const csrfToken   = document.querySelector('meta[name="csrf-token"]').content;
 let debounce;
 
-// Générer le mot de passe au chargement du formulaire
-document.addEventListener('DOMContentLoaded', async function() {
-    if (document.getElementById('generated-password')) {
-        await regeneratePassword();
-    }
-});
+// FIX: Le mot de passe est maintenant généré côté serveur (PHP)
+// Ne plus faire de requête AJAX au chargement - évite les race conditions
+// Le champ est déjà pré-rempli avec <?= htmlspecialchars($initial_password) ?>
+// Le bouton "Régénérer" permettra de générer un nouveau si nécessaire
 
 document.getElementById('f-nom').addEventListener('input', triggerPreview);
 document.getElementById('f-postnom').addEventListener('input', triggerPreview);
