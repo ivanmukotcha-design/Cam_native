@@ -3,11 +3,7 @@
 -- MySQL 8.0+ | Encodage : utf8mb4
 -- ================================================================
 
-CREATE DATABASE IF NOT EXISTS cam_gestion
-    CHARACTER SET utf8mb4
-    COLLATE utf8mb4_unicode_ci;
-
-USE cam_gestion;
+USE if0_41874072_cam_native;
 
 -- ---------------------------------------------------------------
 -- TABLE : users

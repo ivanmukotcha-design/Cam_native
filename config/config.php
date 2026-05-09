@@ -3,9 +3,14 @@
 // config/config.php — Configuration centrale de l'application CAM
 // ================================================================
 
+// Afficher les erreurs en développement
+ini_set('display_errors', 1);
+ini_set('display_startup_errors', 1);
+error_reporting(E_ALL);
+
 define('APP_NAME', 'CAM');
 define('APP_VERSION', '1.0.0');
-define('APP_URL', 'http://localhost/cam-native');
+define('APP_URL', 'http://ivanmukotcha.rf.gd');
 define('APP_TIMEZONE', 'Africa/Kinshasa');
 
 date_default_timezone_set(APP_TIMEZONE);
@@ -16,7 +21,7 @@ session_start();
 // ---------------------------------------------------------------
 define('DB_HOST',     'localhost');
 define('DB_PORT',     '3306');
-define('DB_NAME',     'cam_gestion');
+define('DB_NAME',     'cam_native');
 define('DB_USER',     'root');
 define('DB_PASS',     '');
 define('DB_CHARSET',  'utf8mb4');
